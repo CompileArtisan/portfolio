@@ -3,7 +3,6 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<meta name="color-scheme" content="light dark" />
 <!--
   These are just a pre-JS fallback (SEO crawlers, slow connections, etc).
   Once Sanity data loads, app.js overwrites both document.title and this
@@ -12,15 +11,15 @@
 -->
 <title>Portfolio</title>
 <meta name="description" content="Personal portfolio — experience, projects, publications, and writing." />
-<!-- Computer Modern: the actual default LaTeX font (what resume.tex renders in,
-     since it declares no font package). Hosted webfont build of the same
-     CMU/Latin-Modern outlines, served via jsDelivr from GitHub. -->
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/aaaakshat/cm-web-fonts@latest/fonts.css">
-<link rel="stylesheet" href="styles.css" />
+<style>
+  body { max-width: 50em; }
+  img, video { max-width: 100%; }
+  b img { vertical-align: middle; }
+</style>
 </head>
 <body>
   <div id="app">
-    <p class="loading-note">Loading…</p>
+    <p>Loading…</p>
   </div>
   <script src="config.js"></script>
   <script src="app.js"></script>

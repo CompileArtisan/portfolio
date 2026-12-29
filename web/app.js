@@ -52,6 +52,8 @@ const EXPERIENCE_QUERY = `*[_type == "experience"] | order(order asc){
   bullets,
   order,
   "logo": logo.asset->url,
+  "logoIsOpaque": logo.asset->metadata.isOpaque,
+  "logoColor": logo.asset->metadata.palette.dominant.background,
   documents[]{
     label,
     "url": file.asset->url
@@ -147,6 +149,8 @@ const ACHIEVEMENT_QUERY = `*[_type == "achievement"] | order(order asc){
 
 const SITE_SETTINGS_QUERY = `*[_type == "siteSettings"][0]{
   ...,
+  "profileImageUrl": profileImage.asset->url,
+  "lastUpdated": *[defined(_updatedAt)] | order(_updatedAt desc)[0]._updatedAt,
   "links": links[]{
     label,
     ${linkField('url')}
@@ -195,12 +199,14 @@ async function loadData() {
     settings: settings
       ? {
           name: settings.name || '',
+          profileImageUrl: settings.profileImageUrl || '',
           eyebrow: settings.eyebrow || '',
           bioText: blocksToText(settings.bio),
           status: settings.status || '',
           funFact: settings.funFact || '',
           email: settings.email || '',
           links: settings.links || [],
+          lastUpdated: settings.lastUpdated || '',
           sectionVisibility: settings.sectionVisibility || {},
         }
       : null,
@@ -242,7 +248,47 @@ function el(html) {
 }
 
 function emptyState(text) {
-  return `<p class="block-sub" style="margin-top:1rem;">${text}</p>`;
+  return `<p>${text}</p>`;
+}
+
+function link(url, label) {
+  return url ? `<a href="${url}" target="_blank" rel="noopener">${label}</a>` : '';
+}
+
+// Joins the non-empty parts, so missing fields never leave stray separators.
+function join(parts, separator) {
+  return parts.filter(Boolean).join(separator);
+}
+
+function section(id, title, body) {
+  return `
+  <section id="${id}">
+    <h2>${title}</h2>
+    ${body}
+  </section>`;
+}
+
+// The one layout every list on the page shares: a bold title with its
+// details stacked underneath, one per line. `after` is for block content
+// (a nested list, media) that can't sit inside the paragraph.
+function entry(title, lines, after = '') {
+  return `<li><p>${join([`<b>${title || ''}</b>`, ...lines], '<br />')}</p>${after}</li>`;
+}
+
+function list(items, renderItem) {
+  return `<ul>${items.map(renderItem).join('')}</ul>`;
+}
+
+function bulletList(bullets) {
+  return bullets.length ? `<ul>${bullets.map((b) => `<li>${b}</li>`).join('')}</ul>` : '';
+}
+
+function documentLinks(documents) {
+  return (documents || []).map((d) => link(d.url, d.label || 'document'));
+}
+
+function withNote(title, note) {
+  return `${title || ''}${note ? ` (${note})` : ''}`;
 }
 
 // Every section this site can show, in display order. `key` matches a
@@ -250,89 +296,74 @@ function emptyState(text) {
 // Visibility"); a section renders only when that field isn't `false`
 // (so old Site Settings docs without the field yet still show everything).
 const SECTIONS = [
-  { key: 'about', anchor: 'about', label: 'About' },
-  { key: 'experience', anchor: 'experience', label: 'Experience' },
-  { key: 'education', anchor: 'education', label: 'Education' },
-  { key: 'skills', anchor: 'skills', label: 'Skills' },
-  { key: 'projects', anchor: 'projects', label: 'Projects' },
-  { key: 'openSource', anchor: 'opensource', label: 'Open Source' },
-  { key: 'github', anchor: 'github', label: 'GitHub' },
-  { key: 'blogs', anchor: 'blogs', label: 'Blogs' },
-  { key: 'publications', anchor: 'publications', label: 'Publications' },
-  { key: 'preprints', anchor: 'preprints', label: 'Preprints' },
-  { key: 'talks', anchor: 'talks', label: 'Talks' },
-  { key: 'patents', anchor: 'patents', label: 'Patents' },
-  { key: 'certifications', anchor: 'certifications', label: 'Certifications' },
-  { key: 'achievements', anchor: 'achievements', label: 'Achievements' },
-  { key: 'guestbook', anchor: 'guestbook', label: 'Guestbook' },
+  'about',
+  'experience',
+  'education',
+  'skills',
+  'projects',
+  'openSource',
+  'github',
+  'blogs',
+  'publications',
+  'preprints',
+  'talks',
+  'patents',
+  'certifications',
+  'achievements',
+  'guestbook',
 ];
 
 function isSectionVisible(visibility, key) {
   return !visibility || visibility[key] !== false;
 }
 
-function renderNav(visibility) {
-  const links = SECTIONS.filter((sec) => isSectionVisible(visibility, sec.key))
-    .map((sec) => `<a href="#${sec.anchor}">${sec.label}</a>`)
-    .join('');
-  return `
-  <nav class="nav">
-    <div class="nav-inner">
-      <div class="nav-links">
-        ${links}
-      </div>
-      <div class="nav-right">
-        <span class="kbd">⌘K</span>
-        <button class="theme-toggle" id="themeToggle" type="button">theme</button>
-      </div>
-    </div>
-  </nav>`;
-}
-
 function renderHero(s) {
   if (!s) {
     return `
-    <section class="hero" id="about">
-      <div class="eyebrow">Site Settings</div>
+    <section id="about">
       <h1>Add your details in the Studio</h1>
-      <p class="status">No "Site Settings" document exists in Sanity yet — create one in the Studio (it's a singleton, so create exactly one) to fill in your name, bio, links and email.</p>
+      <p>No "Site Settings" document exists in Sanity yet — create one in the Studio (it's a singleton, so create exactly one) to fill in your name, bio, links and email.</p>
     </section>`;
   }
-  const links = (s.links || [])
-    .filter((l) => l.url)
-    .map((l) => `<a href="${l.url}" target="_blank" rel="noopener">${l.label}</a>`)
+  const contact = join(
+    [
+      s.email ? `Email: ${s.email.replace(/@/g, '[at]').replace(/\./g, '[dot]')}` : '',
+      ...(s.links || []).map((l) => link(l.url, l.label)),
+    ],
+    '<br />'
+  );
+  const about = [s.bioText, s.status, s.funFact]
+    .filter(Boolean)
+    .map((text) => `<p>${text}</p>`)
     .join('');
   return `
-  <section class="hero" id="about">
-    ${s.eyebrow ? `<div class="eyebrow">${s.eyebrow}</div>` : ''}
+  <section id="about">
     <h1>${s.name || 'Your name'}</h1>
-    ${s.bioText ? `<p>${s.bioText}</p>` : ''}
-    ${links ? `<div class="links-row">${links}</div>` : ''}
-    ${s.status ? `<p class="status">${s.status}</p>` : ''}
-    ${s.funFact ? `<p class="fun">${s.funFact}</p>` : ''}
-    ${s.email ? `<p class="email-line">Reach me at ${s.email.replace(/@/g, ' [at] ').replace(/\./g, ' [dot] ')}</p>` : ''}
+    ${s.profileImageUrl ? `<img src="${s.profileImageUrl}?w=320&h=320&fit=crop" alt="${s.name || 'Profile picture'}" width="160" height="160" />` : ''}
+    ${s.eyebrow ? `<p>${s.eyebrow}</p>` : ''}
+    ${contact ? `<h2>Contact</h2><p>${contact}</p>` : ''}
+    ${about ? `<h2>About</h2>${about}` : ''}
   </section>`;
 }
 
+// A light logo on a transparent background would vanish on the white page,
+// so Sanity's image CDN is asked to fill the background with black.
+function needsDarkBackground(isOpaque, hexColor) {
+  if (isOpaque !== false || !hexColor) return false;
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hexColor.slice(i, i + 2), 16));
+  return (r + g + b) / 3 > 160;
+}
+
 function renderExperienceItem(e) {
-  const docs = (e.documents || [])
-    .filter((d) => d.url)
-    .map((d) => `<a href="${d.url}" target="_blank" rel="noopener">${d.label || 'document'}</a>`)
-    .join(', ');
-  const bullets = (e.bullets || []).map((b) => `<li>${b}</li>`).join('');
-  return `
-  <div class="exp-item">
-    <div class="exp-logo">${e.logo ? `<img src="${e.logo}" alt="${e.organization} logo" />` : (e.organization || '').slice(0, 2).toUpperCase()}</div>
-    <div>
-      <div class="entry-head">
-        <span class="entry-title">${e.organization || ''}</span>
-        <span class="entry-date">${e.dateRange || ''}</span>
-      </div>
-      ${docs ? `<div class="exp-meta">${docs}</div>` : ''}
-      ${e.advisorName ? `<div class="exp-advisor">${e.lab ? e.lab + ' · ' : ''}Advisor: <a href="${e.advisorUrl || '#'}" target="_blank" rel="noopener">${e.advisorName}</a></div>` : ''}
-      ${bullets ? `<ul class="exp-bullets">${bullets}</ul>` : ''}
-    </div>
-  </div>`;
+  const advisor = e.advisorName ? `Advisor: ${link(e.advisorUrl, e.advisorName) || e.advisorName}` : '';
+  // alt is empty because the organization's name is right next to the logo.
+  const background = needsDarkBackground(e.logoIsOpaque, e.logoColor) ? '&bg=000' : '';
+  const logo = e.logo ? `<img src="${e.logo}?h=72${background}" alt="" height="24" />` : '';
+  return entry(
+    join([logo, e.organization], ' '),
+    [e.dateRange, join([e.lab, advisor], ' | '), join(documentLinks(e.documents), ' | ')],
+    bulletList(e.bullets || [])
+  );
 }
 
 // Research/work experience and club/organizing roles render as two visibly
@@ -342,388 +373,243 @@ function renderExperienceItem(e) {
 // nothing silently disappears.
 function renderExperience(items) {
   if (!items.length) {
-    return `
-    <section class="block" id="experience">
-      <h2>Experience</h2>
-      ${emptyState('Nothing here yet — add "Experience" documents in the Studio.')}
-    </section>`;
+    return section('experience', 'Experience', emptyState('Nothing here yet — add "Experience" documents in the Studio.'));
   }
   const research = items.filter((e) => e.category !== 'leadership');
   const leadership = items.filter((e) => e.category === 'leadership');
-
-  const researchBlock = research.length
-    ? `<h3 class="exp-subhead">Research &amp; Professional Experience</h3>${research.map(renderExperienceItem).join('')}`
-    : '';
-  const leadershipBlock = leadership.length
-    ? `<h3 class="exp-subhead">Leadership &amp; Activities</h3>${leadership.map(renderExperienceItem).join('')}`
-    : '';
-
-  return `
-  <section class="block" id="experience">
-    <h2>Experience</h2>
-    <p class="block-sub">Where I've worked.</p>
-    ${researchBlock}
-    ${leadershipBlock}
-  </section>`;
+  return join(
+    [
+      research.length ? section('experience', 'Experience', list(research, renderExperienceItem)) : '',
+      leadership.length
+        ? section(research.length ? 'leadership' : 'experience', 'Leadership', list(leadership, renderExperienceItem))
+        : '',
+    ],
+    '\n'
+  );
 }
 
 function renderEducation(items) {
   if (!items.length) {
-    return `
-    <section class="block" id="education">
-      <h2>Education</h2>
-      ${emptyState('Nothing here yet — add "Education" documents in the Studio.')}
-    </section>`;
+    return section('education', 'Education', emptyState('Nothing here yet — add "Education" documents in the Studio.'));
   }
-  const rows = items
-    .map((ed) => {
-      const bullets = (ed.bullets || []).map((b) => (typeof b === 'string' ? b : blocksToText([b])));
-      return `
-      <div class="entry">
-        <div class="entry-head">
-          <span class="entry-title">${ed.institution || ''}</span>
-          <span class="entry-date">${ed.dateRange || ''}</span>
-        </div>
-        <div class="entry-sub">${ed.qualification || ''}${ed.scoreLabel ? ' — ' + ed.scoreLabel : ''}</div>
-        ${bullets.length ? `<ul class="exp-bullets">${bullets.map((b) => `<li>${b}</li>`).join('')}</ul>` : ''}
-      </div>`;
-    })
-    .join('');
-  return `
-  <section class="block" id="education">
-    <h2>Education</h2>
-    <p class="block-sub">Where I've studied.</p>
-    ${rows}
-  </section>`;
+  return section(
+    'education',
+    'Education',
+    list(items, (ed) =>
+      entry(
+        ed.institution,
+        [join([ed.qualification, ed.scoreLabel], ' | '), ed.dateRange],
+        bulletList((ed.bullets || []).map((b) => (typeof b === 'string' ? b : blocksToText([b]))))
+      )
+    )
+  );
 }
 
 function renderSkills(items) {
   if (!items.length) {
-    return `
-    <section class="block" id="skills">
-      <h2>Skills</h2>
-      ${emptyState('Nothing here yet — add "Skill Category" documents in the Studio.')}
-    </section>`;
+    return section('skills', 'Skills', emptyState('Nothing here yet — add "Skill Category" documents in the Studio.'));
   }
-  const rows = items
-    .map((s) => {
-      const tags = (s.items || []).map((i) => `<span class="tag">${i}</span>`).join('');
-      return `
-      <div class="entry">
-        <h3>${s.category || ''}</h3>
-        ${tags ? `<div class="tags">${tags}</div>` : ''}
-      </div>`;
-    })
-    .join('');
-  return `
-  <section class="block" id="skills">
-    <h2>Skills</h2>
-    <p class="block-sub">Languages, frameworks, and tools.</p>
-    ${rows}
-  </section>`;
+  return section(
+    'skills',
+    'Skills',
+    list(items, (s) => `<li><b>${s.category || ''}</b>: ${(s.items || []).join(', ')}</li>`)
+  );
 }
 
 function renderProjects(items) {
   if (!items.length) {
-    return `
-    <section class="block" id="projects">
-      <h2>Projects</h2>
-      ${emptyState('Nothing here yet — add "Project" documents in the Studio.')}
-    </section>`;
+    return section('projects', 'Projects', emptyState('Nothing here yet — add "Project" documents in the Studio.'));
   }
-  const rows = items
-    .map((p) => {
-      const tags = (p.tags || []).map((t) => `<span class="tag">${t}</span>`).join('');
-      const links = [
-        p.linkGithub ? `<a href="${p.linkGithub}" target="_blank" rel="noopener">GitHub</a>` : '',
-        p.linkExtra ? `<a href="${p.linkExtra}" target="_blank" rel="noopener">${p.linkExtraLabel || 'Link'}</a>` : '',
-      ]
-        .filter(Boolean)
-        .join('');
+  return section(
+    'projects',
+    'Projects',
+    list(items, (p) => {
       const isVideo = (p.mediaMimeType || '').startsWith('video/');
-      const media = p.mediaUrl
-        ? isVideo
-          ? `<video class="project-media" src="${p.mediaUrl}" controls playsinline></video>`
-          : `<img class="project-media" src="${p.mediaUrl}" alt="${p.mediaAlt || p.title || ''}" />`
-        : '';
-      return `
-      <div class="project">
-        <h3>${p.title || ''}</h3>
-        ${tags ? `<div class="tags">${tags}</div>` : ''}
-        ${media}
-        ${p.description ? `<p>${p.description}</p>` : ''}
-        ${links ? `<div class="project-links">${links}</div>` : ''}
-      </div>`;
+      const media = !p.mediaUrl
+        ? ''
+        : isVideo
+          ? `<video src="${p.mediaUrl}" controls playsinline></video>`
+          : `<img src="${p.mediaUrl}" alt="${p.mediaAlt || p.title || ''}" />`;
+      return entry(
+        p.title,
+        [
+          p.description,
+          (p.tags || []).length ? `<i>${p.tags.join(', ')}</i>` : '',
+          join([link(p.linkGithub, 'code'), link(p.linkExtra, p.linkExtraLabel || 'link')], ' | '),
+        ],
+        media
+      );
     })
-    .join('');
-  return `
-  <section class="block" id="projects">
-    <h2>Projects</h2>
-    <p class="block-sub">Things I've built.</p>
-    ${rows}
-  </section>`;
+  );
 }
 
 function renderOpenSource(items) {
   if (!items.length) {
-    return `
-    <section class="block" id="opensource">
-      <h2>Open Source</h2>
-      ${emptyState('Nothing here yet — add "Open Source Contribution" documents in the Studio.')}
-    </section>`;
+    return section('opensource', 'Open Source', emptyState('Nothing here yet — add "Open Source Contribution" documents in the Studio.'));
   }
-  const rows = items
-    .map(
-      (o) =>
-        `<li><a href="${o.url}" target="_blank" rel="noopener">${o.repo} — ${o.prLabel}</a>${o.organization ? `<span class="oss-org">${o.organization}</span>` : ''}</li>`
-    )
-    .join('');
-  return `
-  <section class="block" id="opensource">
-    <h2>Open Source</h2>
-    <p class="block-sub">Contributions I've made to open source projects.</p>
-    <ul class="oss-list">${rows}</ul>
-  </section>`;
+  return section(
+    'opensource',
+    'Open Source',
+    list(items, (o) => `<li>${withNote(join([link(o.url, o.repo) || o.repo, o.prLabel], ': '), o.organization)}</li>`)
+  );
 }
 
 function renderGithub(handle) {
   if (!handle) {
-    return `
-    <section class="block" id="github">
-      <h2>GitHub</h2>
-      ${emptyState('Add a GitHub username in Site Settings to show your contribution graph here.')}
-    </section>`;
+    return section('github', 'GitHub', emptyState('Add a GitHub username in Site Settings to show your contribution graph here.'));
   }
-  return `
-  <section class="block" id="github">
-    <h2>GitHub</h2>
-    <p class="block-sub">A year of commits.</p>
-    <a href="https://github.com/${handle}" target="_blank" rel="noopener">
-      <img class="gh-chart" src="https://ghchart.rshah.org/${handle}" alt="${handle}'s GitHub contribution graph" />
-    </a>
-  </section>`;
+  return section(
+    'github',
+    'GitHub',
+    link(
+      `https://github.com/${handle}`,
+      `<img src="https://ghchart.rshah.org/${handle}" alt="${handle}'s GitHub contribution graph" />`
+    )
+  );
 }
 
 function renderBlogs(items) {
   if (!items.length) {
-    return `
-    <section class="block" id="blogs">
-      <h2>Blogs</h2>
-      ${emptyState('Nothing here yet — add "Blog Post" documents in the Studio.')}
-    </section>`;
+    return section('blogs', 'Blogs', emptyState('Nothing here yet — add "Blog Post" documents in the Studio.'));
   }
-  const rows = items
-    .map(
-      (b) => `
-      <div class="entry">
-        <h3><a href="${b.url}" target="_blank" rel="noopener">${b.title}</a></h3>
-        <div class="meta">${b.dateLabel || ''}</div>
-        <p>${b.summary || ''}</p>
-      </div>`
-    )
-    .join('');
-  return `
-  <section class="block" id="blogs">
-    <h2>Blogs</h2>
-    <p class="block-sub">Things I've written.</p>
-    ${rows}
-  </section>`;
+  return section('blogs', 'Blogs', list(items, (b) => entry(link(b.url, b.title), [b.dateLabel, b.summary])));
 }
 
+// Your own name is underlined, since titles and venues are already bold.
 function authorsLine(authors) {
   return (authors || [])
-    .map((a) => (a.isSelf ? `<b>${a.name}</b>` : a.name))
+    .map((a) => (a.isSelf ? `<u>${a.name}</u>` : a.name))
     .join(', ');
+}
+
+function boldLine(text) {
+  return text ? `<b>${text}</b>` : '';
 }
 
 function renderPublications(items) {
   if (!items.length) {
-    return `
-    <section class="block" id="publications">
-      <h2>Publications</h2>
-      ${emptyState('Nothing here yet — add "Publication" documents in the Studio.')}
-    </section>`;
+    return section('publications', 'Papers', emptyState('Nothing here yet — add "Publication" documents in the Studio.'));
   }
-  const rows = items
-    .map(
-      (p) => `
-      <div class="entry">
-        <h3>${p.title || ''}${p.presentationType ? ' <span class="meta" style="display:inline">(' + p.presentationType + ')</span>' : ''}</h3>
-        ${authorsLine(p.authors) ? `<div class="authors">${authorsLine(p.authors)}</div>` : ''}
-        <div class="meta">${p.venue || ''}${p.dateLabel ? ', ' + p.dateLabel : ''}${p.paperUrl ? ' · <a href="' + p.paperUrl + '" target="_blank" rel="noopener">link</a>' : ''}</div>
-      </div>`
+  return section(
+    'publications',
+    'Papers',
+    list(items, (p) =>
+      entry(withNote(p.title, p.presentationType), [
+        authorsLine(p.authors),
+        boldLine(join([p.venue, p.dateLabel], ', ')),
+        link(p.paperUrl, 'paper'),
+      ])
     )
-    .join('');
-  return `
-  <section class="block" id="publications">
-    <h2>Publications</h2>
-    <p class="block-sub">Peer reviewed.</p>
-    ${rows}
-  </section>`;
+  );
 }
 
 function renderPreprints(items) {
   if (!items.length) {
-    return `
-    <section class="block" id="preprints">
-      <h2>Preprints</h2>
-      ${emptyState('Nothing here yet — add "Preprint" documents in the Studio.')}
-    </section>`;
+    return section('preprints', 'Preprints', emptyState('Nothing here yet — add "Preprint" documents in the Studio.'));
   }
-  const rows = items
-    .map(
-      (p) => `
-      <div class="entry">
-        <h3>${p.title || ''}${p.status ? ' <span class="meta" style="display:inline">(' + p.status + ')</span>' : ''}</h3>
-        ${authorsLine(p.authors) ? `<div class="authors">${authorsLine(p.authors)}</div>` : ''}
-        ${p.arxivId ? `<div class="meta">arXiv:<a href="https://arxiv.org/abs/${p.arxivId}" target="_blank" rel="noopener">${p.arxivId}</a></div>` : ''}
-      </div>`
+  return section(
+    'preprints',
+    'Preprints',
+    list(items, (p) =>
+      entry(withNote(p.title, p.status), [
+        authorsLine(p.authors),
+        p.arxivId ? link(`https://arxiv.org/abs/${p.arxivId}`, `arXiv:${p.arxivId}`) : '',
+      ])
     )
-    .join('');
-  return `
-  <section class="block" id="preprints">
-    <h2>Preprints</h2>
-    <p class="block-sub">Not yet peer reviewed.</p>
-    ${rows}
-  </section>`;
+  );
 }
 
 function renderTalks(items) {
   if (!items.length) {
-    return `
-    <section class="block" id="talks">
-      <h2>Talks</h2>
-      ${emptyState('Nothing here yet — add "Talk / Presentation" documents in the Studio.')}
-    </section>`;
+    return section('talks', 'Talks', emptyState('Nothing here yet — add "Talk / Presentation" documents in the Studio.'));
   }
-  const rows = items
-    .map(
-      (t) => `
-      <div class="entry">
-        <h3>${t.title || ''}${t.talkType ? ' <span class="meta" style="display:inline">(' + t.talkType + ')</span>' : ''}</h3>
-        <div class="meta">${t.venue || ''}${t.dateLabel ? ', ' + t.dateLabel : ''}${t.link ? ' · <a href="' + t.link + '" target="_blank" rel="noopener">slides / recording</a>' : ''}</div>
-        ${t.descriptionText ? `<p>${t.descriptionText}</p>` : ''}
-      </div>`
+  return section(
+    'talks',
+    'Talks',
+    list(items, (t) =>
+      entry(withNote(t.title, t.talkType), [
+        boldLine(join([t.venue, t.dateLabel], ', ')),
+        t.descriptionText,
+        link(t.link, 'slides / recording'),
+      ])
     )
-    .join('');
-  return `
-  <section class="block" id="talks">
-    <h2>Talks</h2>
-    <p class="block-sub">Invited talks, workshops, and panels.</p>
-    ${rows}
-  </section>`;
+  );
 }
 
 function renderPatents(items) {
   if (!items.length) {
-    return `
-    <section class="block" id="patents">
-      <h2>Patents</h2>
-      ${emptyState('Nothing here yet — add "Patent" documents in the Studio.')}
-    </section>`;
+    return section('patents', 'Patents', emptyState('Nothing here yet — add "Patent" documents in the Studio.'));
   }
-  const rows = items
-    .map(
-      (p) => `
-      <div class="entry">
-        <h3>${p.title || ''}${p.status ? ' <span class="meta" style="display:inline">(' + p.status + ')</span>' : ''}</h3>
-        ${authorsLine(p.inventors) ? `<div class="authors">${authorsLine(p.inventors)}</div>` : ''}
-        <div class="meta">${p.patentNumber || ''}${p.dateLabel ? ', ' + p.dateLabel : ''}${p.link ? ' · <a href="' + p.link + '" target="_blank" rel="noopener">link</a>' : ''}</div>
-      </div>`
+  return section(
+    'patents',
+    'Patents',
+    list(items, (p) =>
+      entry(withNote(p.title, p.status), [
+        authorsLine(p.inventors),
+        join([p.patentNumber, p.dateLabel], ', '),
+        link(p.link, 'patent'),
+      ])
     )
-    .join('');
-  return `
-  <section class="block" id="patents">
-    <h2>Patents</h2>
-    <p class="block-sub">Filed and granted patents.</p>
-    ${rows}
-  </section>`;
+  );
 }
 
 function renderCertifications(items) {
   if (!items.length) {
-    return `
-    <section class="block" id="certifications">
-      <h2>Certifications</h2>
-      ${emptyState('Nothing here yet — add "Certification" documents in the Studio.')}
-    </section>`;
+    return section('certifications', 'Certifications', emptyState('Nothing here yet — add "Certification" documents in the Studio.'));
   }
-  const rows = items
-    .map((c) => {
-      const links = [
-        c.credentialUrl ? `<a href="${c.credentialUrl}" target="_blank" rel="noopener">credential</a>` : '',
-        c.fileUrl ? `<a href="${c.fileUrl}" target="_blank" rel="noopener">certificate</a>` : '',
-      ]
-        .filter(Boolean)
-        .join(' · ');
-      return `
-      <div class="entry">
-        <h3>${c.title || ''}</h3>
-        <div class="meta">${c.issuer || ''}${c.dateLabel ? ', ' + c.dateLabel : ''}${links ? ' · ' + links : ''}</div>
-      </div>`;
+  // One line each: the title itself links to the credential.
+  return section(
+    'certifications',
+    'Certifications',
+    list(items, (c) => {
+      const url = c.credentialUrl || c.fileUrl;
+      const certificate = c.credentialUrl ? link(c.fileUrl, 'certificate') : '';
+      const details = join([join([c.issuer, c.dateLabel], ', '), certificate], ' | ');
+      return `<li>${join([link(url, c.title) || c.title, details], ': ')}</li>`;
     })
-    .join('');
-  return `
-  <section class="block" id="certifications">
-    <h2>Certifications</h2>
-    <p class="block-sub">Courses and credentials.</p>
-    ${rows}
-  </section>`;
+  );
 }
 
 function renderAchievements(items) {
   if (!items.length) {
-    return `
-    <section class="block" id="achievements">
-      <h2>Achievements</h2>
-      ${emptyState('Nothing here yet — add "Achievement / Award" documents in the Studio.')}
-    </section>`;
+    return section('achievements', 'Achievements', emptyState('Nothing here yet — add "Achievement / Award" documents in the Studio.'));
   }
-  const rows = items
-    .map((a) => {
-      const docs = (a.documents || [])
-        .filter((d) => d.url)
-        .map((d) => `<a href="${d.url}" target="_blank" rel="noopener">${d.label || 'document'}</a>`)
-        .join(', ');
-      return `
-      <div class="entry">
-        <h3>${a.title || ''}${a.tier ? ' <span class="meta" style="display:inline">(' + a.tier + ')</span>' : ''}</h3>
-        <div class="meta">${a.issuer || ''}${a.dateLabel ? ', ' + a.dateLabel : ''}${docs ? ' · ' + docs : ''}</div>
-        ${a.descriptionText ? `<p>${a.descriptionText}</p>` : ''}
-      </div>`;
-    })
-    .join('');
-  return `
-  <section class="block" id="achievements">
-    <h2>Achievements</h2>
-    <p class="block-sub">Awards and honors.</p>
-    ${rows}
-  </section>`;
+  return section(
+    'achievements',
+    'Achievements',
+    list(items, (a) =>
+      entry(join([a.title, a.tier], ', '), [
+        join([a.issuer, a.dateLabel], ', '),
+        a.descriptionText,
+        join(documentLinks(a.documents), ' | '),
+      ])
+    )
+  );
 }
 
 function renderGuestbook() {
-  return `
-  <section class="block" id="guestbook">
-    <h2>Guestbook</h2>
-    <p class="block-sub">Say hi.</p>
-    <div class="guestbook-box">Sign in to leave a note. (Wire this up to your own auth + a Sanity "guestbookEntry" document type to make it live.)</div>
-  </section>`;
+  return section(
+    'guestbook',
+    'Guestbook',
+    '<p>Sign in to leave a note. (Wire this up to your own auth + a Sanity "guestbookEntry" document type to make it live.)</p>'
+  );
 }
 
-function renderFooter() {
-  const year = new Date().getFullYear();
+// `lastUpdated` is the time of the newest published edit in Sanity.
+function renderFooter(lastUpdated) {
+  const date = lastUpdated ? new Date(lastUpdated) : null;
+  const label = date ? `${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}` : '';
   return `
-  <footer>
-    <span>Last updated ${year}</span>
-  </footer>`;
+  <hr />
+  <footer>${label ? `Last updated: ${label}` : ''}</footer>`;
 }
 
 function renderError(message) {
   return `
-  <div class="loading-note" style="color:#a33;">
+  <p>
     Couldn't load your content: ${message}.
     <br/>Check that your Sanity dataset is public, the CORS origin for this page is whitelisted, and config.js has the right projectId/dataset.
-  </div>`;
+  </p>`;
 }
 
 // ---- Meta (title / description) -----------------------------------------
@@ -749,20 +635,8 @@ function setSiteMeta(s) {
 
 // ---- Boot -----------------------------------------------------------------
 
-function initThemeToggle() {
-  const btn = document.getElementById('themeToggle');
-  const stored = localStorage.getItem('theme');
-  if (stored) document.documentElement.setAttribute('data-theme', stored);
-  btn.addEventListener('click', () => {
-    const current = document.documentElement.getAttribute('data-theme');
-    const next = current === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', next);
-    localStorage.setItem('theme', next);
-  });
-}
-
 // Maps each SECTIONS key to the render call that produces its markup.
-// Kept separate from SECTIONS itself so the nav-link order and the
+// Kept separate from SECTIONS itself so the display order and the
 // render functions can't drift apart.
 function renderersFor(data) {
   return {
@@ -791,17 +665,15 @@ async function main() {
         setSiteMeta(data.settings);
         const visibility = (data.settings && data.settings.sectionVisibility) || {};
         const renderers = renderersFor(data);
-        const body = SECTIONS.filter((sec) => isSectionVisible(visibility, sec.key))
-            .map((sec) => renderers[sec.key]())
+        const body = SECTIONS.filter((key) => isSectionVisible(visibility, key))
+            .map((key) => renderers[key]())
             .join('\n');
         app.innerHTML = [
-            renderNav(visibility),
             '<main>',
             body,
-            renderFooter(),
+            renderFooter(data.settings && data.settings.lastUpdated),
             '</main>',
         ].join('\n');
-        initThemeToggle();
     } catch (e) {
         app.innerHTML = renderError(e.message);
     }

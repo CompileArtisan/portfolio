@@ -4,6 +4,12 @@ export default {
   type: 'document',
   fields: [
     { name: 'name', title: 'Full name', type: 'string' },
+    {
+      name: 'profileImage',
+      title: 'Profile Image',
+      type: 'image',
+      description: 'Shown as a square at the top of the page. Images that are not square are cropped from the centre. Leave empty to show no picture.',
+    },
     { name: 'eyebrow', title: 'Eyebrow (role line)', type: 'string' },
     { name: 'bio', title: 'Bio', type: 'array', of: [{ type: 'block' }] },
     { name: 'status', title: 'Current status line', type: 'text' },
@@ -43,7 +49,7 @@ export default {
     {
       name: 'sectionVisibility',
       title: 'Section Visibility',
-      description: 'Turn any section of the site on or off without deleting its content. Off = hidden from the page and from the nav.',
+      description: 'Turn any section of the site on or off without deleting its content. Off = hidden from the page.',
       type: 'object',
       options: { collapsible: true, collapsed: false },
       fields: [
