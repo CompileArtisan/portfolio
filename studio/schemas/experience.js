@@ -5,6 +5,12 @@ export default {
   fields: [
     { name: 'organization', title: 'Organization', type: 'string' },
     {
+      name: 'organizationUrl',
+      title: 'Organization link',
+      type: 'link',
+      description: 'Shown as a "link" under the entry. Use the company, club or event page.',
+    },
+    {
       name: 'category',
       title: 'Category',
       type: 'string',

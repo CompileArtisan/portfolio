@@ -23,6 +23,20 @@ function blocksToText(blocks) {
     .join('\n\n');
 }
 
+// Like blocksToText, but keeps the links an editor added to the text in the
+// Studio. Returns one HTML string per paragraph.
+function blocksToHtml(blocks) {
+  if (!Array.isArray(blocks)) return blocks ? [blocks] : [];
+  return blocks.map((b) =>
+    (b.children || [])
+      .map((c) => {
+        const mark = (b.markDefs || []).find((d) => d._type === 'link' && (c.marks || []).includes(d._key));
+        return (mark && link(mark.href, c.text)) || c.text;
+      })
+      .join('')
+  );
+}
+
 // ---- GROQ projections -------------------------------------------------
 //
 // `file` and `image` schema fields store an asset *reference*, not a
@@ -44,6 +58,7 @@ function linkField(fieldName, alias) {
 
 const EXPERIENCE_QUERY = `*[_type == "experience"] | order(order asc){
   organization,
+  ${linkField('organizationUrl')},
   category,
   dateRange,
   lab,
@@ -62,6 +77,7 @@ const EXPERIENCE_QUERY = `*[_type == "experience"] | order(order asc){
 
 const EDUCATION_QUERY = `*[_type == "education"] | order(order asc){
   institution,
+  ${linkField('institutionUrl')},
   qualification,
   dateRange,
   scoreLabel,
@@ -102,7 +118,8 @@ const PUBLICATION_QUERY = `*[_type == "publication"] | order(_createdAt desc){
   dateLabel,
   presentationType,
   authors,
-  ${linkField('paperUrl')}
+  ${linkField('paperUrl')},
+  ${linkField('codeUrl')}
 }`;
 
 const TALK_QUERY = `*[_type == "talk"] | order(order asc){
@@ -202,6 +219,7 @@ async function loadData() {
           profileImageUrl: settings.profileImageUrl || '',
           eyebrow: settings.eyebrow || '',
           bioText: blocksToText(settings.bio),
+          bioParagraphs: blocksToHtml(settings.bio),
           status: settings.status || '',
           funFact: settings.funFact || '',
           email: settings.email || '',
@@ -332,7 +350,7 @@ function renderHero(s) {
     ],
     '<br />'
   );
-  const about = [s.bioText, s.status, s.funFact]
+  const about = [...s.bioParagraphs, s.status, s.funFact]
     .filter(Boolean)
     .map((text) => `<p>${text}</p>`)
     .join('');
@@ -361,7 +379,7 @@ function renderExperienceItem(e) {
   const logo = e.logo ? `<img src="${e.logo}?h=72${background}" alt="" height="24" />` : '';
   return entry(
     join([logo, e.organization], ' '),
-    [e.dateRange, join([e.lab, advisor], ' | '), join(documentLinks(e.documents), ' | ')],
+    [e.dateRange, join([e.lab, advisor], ' | '), join([link(e.organizationUrl, 'link'), ...documentLinks(e.documents)], ' | ')],
     bulletList(e.bullets || [])
   );
 }
@@ -398,7 +416,7 @@ function renderEducation(items) {
     list(items, (ed) =>
       entry(
         ed.institution,
-        [join([ed.qualification, ed.scoreLabel], ' | '), ed.dateRange],
+        [join([ed.qualification, ed.scoreLabel], ' | '), ed.dateRange, link(ed.institutionUrl, 'link')],
         bulletList((ed.bullets || []).map((b) => (typeof b === 'string' ? b : blocksToText([b]))))
       )
     )
@@ -497,7 +515,7 @@ function renderPublications(items) {
       entry(withNote(p.title, p.presentationType), [
         authorsLine(p.authors),
         boldLine(join([p.venue, p.dateLabel], ', ')),
-        link(p.paperUrl, 'paper'),
+        join([link(p.paperUrl, 'paper'), link(p.codeUrl, 'code')], ' | '),
       ])
     )
   );

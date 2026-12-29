@@ -31,5 +31,11 @@ export default {
             type: "link",
             description: "Link to the published paper OR upload the PDF directly.",
         },
+        {
+            name: "codeUrl",
+            title: "Code link",
+            type: "link",
+            description: "Link to the paper's code repository OR upload an archive directly.",
+        },
     ],
 };

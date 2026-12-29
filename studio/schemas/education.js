@@ -9,6 +9,12 @@ export default {
       type: 'string',
     },
     {
+      name: 'institutionUrl',
+      title: 'Institution link',
+      type: 'link',
+      description: 'Shown as a "link" under the entry. Use the institution\'s website.',
+    },
+    {
       name: 'qualification',
       title: 'Qualification (e.g. B.Tech, Computer Science and Engineering with AI)',
       type: 'string',
